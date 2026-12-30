@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function isSuper() {
+      return isAdmin() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', 'admin') == 'super';
+    }
+    // Admin ne jis user ko band (active:false) kiya, uska data band
+    function notBanned(uid) {
+      let p = /databases/$(database)/documents/users/$(uid);
+      return !exists(p) || get(p).data.get('active', true) != false;
+    }
+
+    // admins/{uid}: apna role parh sakte hain; admins ki list admin dekh sakta hai;
+    // role dene/chheenne ka haq sirf super admin ko (pehla super admin Console se banta hai)
+    match /admins/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if isSuper();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid;
+      // a user can edit their own profile but not 'active'; an admin can change only 'active'
+      allow update: if signedIn() && (
+        (request.auth.uid == uid && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['active'])) ||
+        (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']))
+      );
+      allow delete: if signedIn() && request.auth.uid == uid;
+
+      match /{document=**} {
+        allow read, write: if signedIn() && request.auth.uid == uid && notBanned(uid);
+      }
+    }
+
+    match /feedback/{id} {
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /reminders/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // duas added by the admin; every customer can read them
+    match /duas/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /announcements/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /errorLogs/{id} {
+      allow create: if signedIn();
+      allow read, delete: if isAdmin();
+    }
+    match /auditLogs/{id} {
+      allow create, read: if isAdmin();
+    }
+  }
+}
